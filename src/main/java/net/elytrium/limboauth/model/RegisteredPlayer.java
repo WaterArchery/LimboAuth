@@ -22,245 +22,257 @@ import com.j256.ormlite.field.DataType;
 import com.j256.ormlite.field.DatabaseField;
 import com.j256.ormlite.table.DatabaseTable;
 import com.velocitypowered.api.proxy.Player;
+
 import java.net.InetSocketAddress;
 import java.util.Date;
 import java.util.Locale;
 import java.util.UUID;
+
 import net.elytrium.limboauth.Settings;
 
 @DatabaseTable(tableName = "Accounts")
 public class RegisteredPlayer {
 
-  public static final String ID_FIELD = "id";
-  public static final String UUID_FIELD = "uuid";
-  public static final String LOWERCASE_NICKNAME_FIELD = "username";
-  public static final String NICKNAME_FIELD = "realname";
-  public static final String EMAIL_FIELD = "email";
-  public static final String HASH_FIELD = "password";
-  public static final String LOGIN_DATE_FIELD = "lastlogin";
-  public static final String CREDIT_FIELD = "credit";
-  public static final String ISVERIFIED_FIELD = "isVerified";
-  public static final String AUTHSTATUS = "authStatus";
-  public static final String IP_FIELD = "creationIP";
-  public static final String REG_DATE_FIELD = "creationDate";
-  public static final String LOGIN_IP_FIELD = "ip";
-  public static final String TOTP_TOKEN_FIELD = "TOTPTOKEN";
-  public static final String PREMIUM_UUID_FIELD = "PREMIUMUUID";
-  public static final String TOKEN_ISSUED_AT_FIELD = "ISSUEDTIME";
+    public static final String ID_FIELD = "id";
+    public static final String UUID_FIELD = "uuid";
+    public static final String LOWERCASE_NICKNAME_FIELD = "username";
+    public static final String NICKNAME_FIELD = "realname";
+    public static final String EMAIL_FIELD = "email";
+    public static final String HASH_FIELD = "password";
+    public static final String LOGIN_DATE_FIELD = "lastlogin";
+    public static final String CREDIT_FIELD = "credit";
+    public static final String ISVERIFIED_FIELD = "isVerified";
+    public static final String AUTHSTATUS = "authStatus";
+    public static final String IP_FIELD = "creationIP";
+    public static final String REG_DATE_FIELD = "creationDate";
+    public static final String LOGIN_IP_FIELD = "ip";
+    public static final String TOTP_TOKEN_FIELD = "TOTPTOKEN";
+    public static final String PREMIUM_UUID_FIELD = "PREMIUMUUID";
+    public static final String TOKEN_ISSUED_AT_FIELD = "ISSUEDTIME";
 
-  private static final BCrypt.Hasher HASHER = BCrypt.withDefaults();
+    private static final BCrypt.Hasher HASHER = BCrypt.withDefaults();
 
-  @DatabaseField(generatedId = true, columnName = ID_FIELD)
-  private int aid;
+    @DatabaseField(generatedId = true, columnName = ID_FIELD)
+    private int aid;
 
-  @DatabaseField(canBeNull = true, columnName = UUID_FIELD)
-  private String uuid = "";
+    @DatabaseField(canBeNull = true, columnName = UUID_FIELD)
+    private String uuid = "";
 
-  @DatabaseField(canBeNull = false, unique = true, columnName = LOWERCASE_NICKNAME_FIELD)
-  private String lowercaseNickname;
+    @DatabaseField(canBeNull = false, unique = true, columnName = LOWERCASE_NICKNAME_FIELD)
+    private String lowercaseNickname;
 
-  @DatabaseField(canBeNull = false, columnName = NICKNAME_FIELD)
-  private String nickname;
+    @DatabaseField(canBeNull = false, columnName = NICKNAME_FIELD)
+    private String nickname;
 
-  @DatabaseField(defaultValue = "your@email.com", canBeNull = false, columnName = EMAIL_FIELD)
-  private String email;
+    @DatabaseField(defaultValue = "your@email.com", canBeNull = false, columnName = EMAIL_FIELD)
+    private String email;
 
-  @DatabaseField(canBeNull = false, columnName = HASH_FIELD)
-  private String hash = "";
+    @DatabaseField(canBeNull = false, columnName = HASH_FIELD)
+    private String hash = "";
 
-  @DatabaseField(columnName = LOGIN_DATE_FIELD)
-  private Long loginDate = System.currentTimeMillis();
+    @DatabaseField(columnName = LOGIN_DATE_FIELD)
+    private Long loginDate = System.currentTimeMillis();
 
-  @DatabaseField(canBeNull = false, columnName = CREDIT_FIELD,
-          columnDefinition = "DECIMAL(8,2) DEFAULT 0.00")
-  private double credit;
+    @DatabaseField(canBeNull = false, columnName = CREDIT_FIELD,
+            columnDefinition = "DECIMAL(8,2) DEFAULT 0.00")
+    private double credit;
 
-  @DatabaseField(canBeNull = false, defaultValue = "1", columnName = ISVERIFIED_FIELD,
-          columnDefinition = "ENUM('0', '1') DEFAULT '1'")
-  private String isVerified;
+    @DatabaseField(canBeNull = false, defaultValue = "1", columnName = ISVERIFIED_FIELD,
+            columnDefinition = "ENUM('0', '1') DEFAULT '1'")
+    private String isVerified;
 
-  @DatabaseField(canBeNull = false, defaultValue = "0", columnName = AUTHSTATUS,
-          columnDefinition = "ENUM('0', '1') DEFAULT '0'")
-  private String authStatus;
+    @DatabaseField(canBeNull = false, defaultValue = "0", columnName = AUTHSTATUS,
+            columnDefinition = "ENUM('0', '1') DEFAULT '0'")
+    private String authStatus;
 
-  @DatabaseField(columnName = IP_FIELD)
-  private String ip;
+    @DatabaseField(columnName = IP_FIELD)
+    private String ip;
 
-  @DatabaseField(columnName = REG_DATE_FIELD,
-          dataType = DataType.DATE_STRING,
-          format = "yyyy-MM-dd HH:mm:ss",
-          columnDefinition = "DATETIME DEFAULT CURRENT_TIMESTAMP")
-  private Date regDate;
+    @DatabaseField(columnName = REG_DATE_FIELD,
+            dataType = DataType.DATE_STRING,
+            format = "yyyy-MM-dd HH:mm:ss",
+            columnDefinition = "DATETIME DEFAULT CURRENT_TIMESTAMP")
+    private Date regDate;
 
-  @DatabaseField(columnName = LOGIN_IP_FIELD)
-  private String loginIp;
+    @DatabaseField(columnName = LOGIN_IP_FIELD)
+    private String loginIp;
 
-  @DatabaseField(columnName = TOTP_TOKEN_FIELD)
-  private String totpToken = "";
+    @DatabaseField(columnName = TOTP_TOKEN_FIELD)
+    private String totpToken = "";
 
-  @DatabaseField(columnName = RegisteredPlayer.PREMIUM_UUID_FIELD)
-  private String premiumUuid = "";
+    @DatabaseField(columnName = RegisteredPlayer.PREMIUM_UUID_FIELD)
+    private String premiumUuid = "";
 
-  @DatabaseField(columnName = TOKEN_ISSUED_AT_FIELD)
-  private Long tokenIssuedAt = System.currentTimeMillis();
+    @DatabaseField(columnName = TOKEN_ISSUED_AT_FIELD)
+    private Long tokenIssuedAt = System.currentTimeMillis();
 
-  @Deprecated
-  public RegisteredPlayer(String nickname, String lowercaseNickname,
-                          String hash, String ip, String totpToken, Date regDate, String uuid, String premiumUuid, String loginIp, Long loginDate) {
-    this.uuid = uuid;
-    this.lowercaseNickname = lowercaseNickname;
-    this.nickname = nickname;
-    this.hash = hash;
-    this.ip = ip;
-    this.totpToken = totpToken;
-    this.regDate = regDate;
-    this.premiumUuid = premiumUuid;
-    this.loginIp = loginIp;
-    this.loginDate = loginDate;
-  }
+    @Deprecated
+    public RegisteredPlayer(String nickname, String lowercaseNickname,
+                            String hash, String ip, String totpToken, Date regDate, String uuid, String premiumUuid, String loginIp, Long loginDate) {
+        this.uuid = uuid;
+        this.lowercaseNickname = lowercaseNickname;
+        this.nickname = nickname;
+        this.hash = hash;
+        this.ip = ip;
+        this.totpToken = totpToken;
+        this.regDate = regDate;
+        this.premiumUuid = premiumUuid;
+        this.loginIp = loginIp;
+        this.loginDate = loginDate;
+    }
 
-  public RegisteredPlayer(Player player) {
-    this(player.getUsername(), player.getUniqueId(), player.getRemoteAddress());
-    this.regDate = new Date();
-  }
+    public RegisteredPlayer(Player player) {
+        this(player.getUsername(), player.getUniqueId(), player.getRemoteAddress());
+        this.regDate = new Date();
+    }
 
-  public RegisteredPlayer(String nickname, UUID uuid, InetSocketAddress ip) {
-    this(nickname, uuid.toString(), ip.getAddress().getHostAddress());
-    this.regDate = new Date();
-  }
+    public RegisteredPlayer(String nickname, UUID uuid, InetSocketAddress ip) {
+        this(nickname, uuid.toString(), ip.getAddress().getHostAddress());
+        this.regDate = new Date();
+    }
 
-  public RegisteredPlayer(String nickname, String uuid, String ip) {
-    this.nickname = nickname;
-    this.lowercaseNickname = nickname.toLowerCase(Locale.ROOT);
-    this.uuid = uuid;
-    this.ip = ip;
-    this.loginIp = ip;
-    this.regDate = new Date();
-  }
+    public RegisteredPlayer(String nickname, String uuid, String ip) {
+        this.nickname = nickname;
+        this.lowercaseNickname = nickname.toLowerCase(Locale.ROOT);
+        this.uuid = uuid;
+        this.ip = ip;
+        this.loginIp = ip;
+        this.regDate = new Date();
+    }
 
-  public RegisteredPlayer() {
+    public RegisteredPlayer() {
 
-  }
+    }
 
-  public static String genHash(String password) {
-    return HASHER.hashToString(Settings.IMP.MAIN.BCRYPT_COST, password.toCharArray());
-  }
+    public static String genHash(String password) {
+        return HASHER.hashToString(Settings.IMP.MAIN.BCRYPT_COST, password.toCharArray());
+    }
 
-  public RegisteredPlayer setNickname(String nickname) {
-    this.nickname = nickname;
-    this.lowercaseNickname = nickname.toLowerCase(Locale.ROOT);
+    public RegisteredPlayer setNickname(String nickname) {
+        this.nickname = nickname;
+        this.lowercaseNickname = nickname.toLowerCase(Locale.ROOT);
 
-    return this;
-  }
+        return this;
+    }
 
-  public String getNickname() {
-    return this.nickname == null ? this.lowercaseNickname : this.nickname;
-  }
+    public String getEmail() {
+        return email;
+    }
 
-  public String getLowercaseNickname() {
-    return this.lowercaseNickname;
-  }
+    public RegisteredPlayer setEmail(String email) {
+        this.email = email;
 
-  public RegisteredPlayer setPassword(String password) {
-    this.hash = genHash(password);
-    this.tokenIssuedAt = System.currentTimeMillis();
+        return this;
+    }
 
-    return this;
-  }
+    public String getNickname() {
+        return this.nickname == null ? this.lowercaseNickname : this.nickname;
+    }
 
-  public RegisteredPlayer setHash(String hash) {
-    this.hash = hash;
-    this.tokenIssuedAt = System.currentTimeMillis();
+    public String getLowercaseNickname() {
+        return this.lowercaseNickname;
+    }
 
-    return this;
-  }
+    public RegisteredPlayer setPassword(String password) {
+        this.hash = genHash(password);
+        this.tokenIssuedAt = System.currentTimeMillis();
 
-  public String getHash() {
-    return this.hash == null ? "" : this.hash;
-  }
+        return this;
+    }
 
-  public RegisteredPlayer setIP(String ip) {
-    this.ip = ip;
+    public RegisteredPlayer setHash(String hash) {
+        this.hash = hash;
+        this.tokenIssuedAt = System.currentTimeMillis();
 
-    return this;
-  }
+        return this;
+    }
 
-  public String getIP() {
-    return this.ip == null ? "" : this.ip;
-  }
+    public String getHash() {
+        return this.hash == null ? "" : this.hash;
+    }
 
-  public RegisteredPlayer setTotpToken(String totpToken) {
-    this.totpToken = totpToken;
+    public RegisteredPlayer setIP(String ip) {
+        this.ip = ip;
 
-    return this;
-  }
+        return this;
+    }
 
-  public String getTotpToken() {
-    return this.totpToken == null ? "" : this.totpToken;
-  }
+    public String getIP() {
+        return this.ip == null ? "" : this.ip;
+    }
 
-  public RegisteredPlayer setRegDate(Date regDate) {
-    this.regDate = regDate;
-    return this;
-  }
+    public RegisteredPlayer setTotpToken(String totpToken) {
+        this.totpToken = totpToken;
 
-  public Date getRegDate() {
-    return this.regDate == null ? new Date() : this.regDate;
-  }
+        return this;
+    }
 
-  public RegisteredPlayer setUuid(String uuid) {
-    this.uuid = uuid;
+    public String getTotpToken() {
+        return this.totpToken == null ? "" : this.totpToken;
+    }
 
-    return this;
-  }
+    public RegisteredPlayer setRegDate(Date regDate) {
+        this.regDate = regDate;
+        return this;
+    }
 
-  public String getUuid() {
-    return this.uuid == null ? "" : this.uuid;
-  }
+    public Date getRegDate() {
+        return this.regDate == null ? new Date() : this.regDate;
+    }
 
-  public RegisteredPlayer setPremiumUuid(String premiumUuid) {
-    this.premiumUuid = premiumUuid;
+    public RegisteredPlayer setUuid(String uuid) {
+        this.uuid = uuid;
 
-    return this;
-  }
+        return this;
+    }
 
-  public RegisteredPlayer setPremiumUuid(UUID premiumUuid) {
-    this.premiumUuid = premiumUuid.toString();
+    public String getUuid() {
+        return this.uuid == null ? "" : this.uuid;
+    }
 
-    return this;
-  }
+    public RegisteredPlayer setPremiumUuid(String premiumUuid) {
+        this.premiumUuid = premiumUuid;
 
-  public String getPremiumUuid() {
-    return this.premiumUuid == null ? "" : this.premiumUuid;
-  }
+        return this;
+    }
 
-  public String getLoginIp() {
-    return this.loginIp == null ? "" : this.loginIp;
-  }
+    public RegisteredPlayer setPremiumUuid(UUID premiumUuid) {
+        this.premiumUuid = premiumUuid.toString();
 
-  public RegisteredPlayer setLoginIp(String loginIp) {
-    this.loginIp = loginIp;
+        return this;
+    }
 
-    return this;
-  }
+    public String getPremiumUuid() {
+        return this.premiumUuid == null ? "" : this.premiumUuid;
+    }
 
-  public long getLoginDate() {
-    return this.loginDate == null ? Long.MIN_VALUE : this.loginDate;
-  }
+    public String getLoginIp() {
+        return this.loginIp == null ? "" : this.loginIp;
+    }
 
-  public RegisteredPlayer setLoginDate(Long loginDate) {
-    this.loginDate = loginDate;
+    public RegisteredPlayer setLoginIp(String loginIp) {
+        this.loginIp = loginIp;
 
-    return this;
-  }
+        return this;
+    }
 
-  public long getTokenIssuedAt() {
-    return this.tokenIssuedAt == null ? Long.MIN_VALUE : this.tokenIssuedAt;
-  }
+    public long getLoginDate() {
+        return this.loginDate == null ? Long.MIN_VALUE : this.loginDate;
+    }
 
-  public RegisteredPlayer setTokenIssuedAt(Long tokenIssuedAt) {
-    this.tokenIssuedAt = tokenIssuedAt;
+    public RegisteredPlayer setLoginDate(Long loginDate) {
+        this.loginDate = loginDate;
 
-    return this;
-  }
+        return this;
+    }
+
+    public long getTokenIssuedAt() {
+        return this.tokenIssuedAt == null ? Long.MIN_VALUE : this.tokenIssuedAt;
+    }
+
+    public RegisteredPlayer setTokenIssuedAt(Long tokenIssuedAt) {
+        this.tokenIssuedAt = tokenIssuedAt;
+
+        return this;
+    }
 }

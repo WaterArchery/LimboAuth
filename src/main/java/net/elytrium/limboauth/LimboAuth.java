@@ -17,6 +17,7 @@
 
 package net.elytrium.limboauth;
 
+import at.favre.lib.crypto.bcrypt.BCrypt;
 import com.google.common.primitives.Bytes;
 import com.google.common.primitives.Longs;
 import com.google.gson.JsonElement;
@@ -50,37 +51,10 @@ import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import com.velocitypowered.proxy.util.ratelimit.Ratelimiter;
 import com.velocitypowered.proxy.util.ratelimit.Ratelimiters;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.pubsub.RedisPubSubAdapter;
+import io.lettuce.core.pubsub.api.async.RedisPubSubAsyncCommands;
 import io.whitfin.siphash.SipHasher;
-import java.io.File;
-import java.io.IOException;
-import java.net.InetAddress;
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.sql.SQLException;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import net.elytrium.commons.kyori.serialization.Serializer;
 import net.elytrium.commons.kyori.serialization.Serializers;
 import net.elytrium.commons.utils.reflection.ReflectionException;
@@ -90,22 +64,9 @@ import net.elytrium.limboapi.api.LimboFactory;
 import net.elytrium.limboapi.api.chunk.VirtualWorld;
 import net.elytrium.limboapi.api.command.LimboCommandMeta;
 import net.elytrium.limboapi.api.file.WorldFile;
-import net.elytrium.limboauth.command.ChangePasswordCommand;
-import net.elytrium.limboauth.command.DestroySessionCommand;
-import net.elytrium.limboauth.command.ForceChangePasswordCommand;
-import net.elytrium.limboauth.command.ForceLoginCommand;
-import net.elytrium.limboauth.command.ForceRegisterCommand;
-import net.elytrium.limboauth.command.ForceUnregisterCommand;
-import net.elytrium.limboauth.command.LimboAuthCommand;
-import net.elytrium.limboauth.command.PremiumCommand;
-import net.elytrium.limboauth.command.TotpCommand;
-import net.elytrium.limboauth.command.UnregisterCommand;
+import net.elytrium.limboauth.command.*;
 import net.elytrium.limboauth.dependencies.DatabaseLibrary;
-import net.elytrium.limboauth.event.AuthPluginReloadEvent;
-import net.elytrium.limboauth.event.PreAuthorizationEvent;
-import net.elytrium.limboauth.event.PreEvent;
-import net.elytrium.limboauth.event.PreRegisterEvent;
-import net.elytrium.limboauth.event.TaskEvent;
+import net.elytrium.limboauth.event.*;
 import net.elytrium.limboauth.floodgate.FloodgateApiHolder;
 import net.elytrium.limboauth.handler.AuthSessionHandler;
 import net.elytrium.limboauth.listener.AuthListener;
@@ -121,7 +82,31 @@ import org.bstats.charts.SingleLineChart;
 import org.bstats.velocity.Metrics;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.json.JSONObject;
 import org.slf4j.Logger;
+
+import java.io.File;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.sql.SQLException;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Plugin(
     id = "limboauth",
@@ -189,6 +174,76 @@ public class LimboAuth {
   private Dao<RegisteredPlayer, String> playerDao;
   private Pattern nicknameValidationPattern;
   private Limbo authServer;
+
+  private static RedisPubSubAsyncCommands<String, String> asyncRedisConnection;
+  private static RedisClient redisClient;
+
+  private static final BCrypt.Verifyer HASH_VERIFIER = BCrypt.verifyer();
+  private static final BCrypt.Hasher HASHER = BCrypt.withDefaults();
+
+  public void subscribe() {
+    asyncRedisConnection.getStatefulConnection().addListener(new RedisPubSubAdapter<>() {
+      @Override
+      public void message(String channelName, String message) {
+        if (!channelName.equals("chickenbackend")) return;
+
+        JSONObject jsonObject = new JSONObject(message);
+        String method = jsonObject.getString("method");
+        if (method == null) return;
+
+        if (method.equalsIgnoreCase("auth")) handleAuth(jsonObject);
+        if (method.equalsIgnoreCase("disconnect")) disconnect(jsonObject);
+      }
+    });
+
+    asyncRedisConnection.subscribe("chickenbackend");
+  }
+
+  public static void publish(String message, String channel) {
+    asyncRedisConnection.publish(channel, message);
+  }
+
+  public void disconnect(JSONObject jsonObject) {
+    String name = jsonObject.getString("name");
+    String message = jsonObject.getString("message");
+
+    Player player = server.getPlayer(name).orElse(null);
+    if (player == null) return;
+
+    if (message == null) {
+      player.disconnect(Component.text(
+          "Chicken Client Tarafından Atıldın " +
+              "\n" +
+              "\nBunun sebebi yeni güncelleme gelmesi" +
+              "\nolabilir. Oyunu kapatıp açarak tekrar dene." +
+              "\nÇözülmezse bize destek üzerinden ulaşabilirsin." +
+              "\n" +
+              "\nchickennw.com/destek"));
+    } else {
+      player.disconnect(Component.text(message));
+    }
+  }
+
+  public void handleAuth(JSONObject jsonObject) {
+    String ip = jsonObject.getString("ip");
+    String realname = jsonObject.getString("realname");
+
+    String lowercaseUsername = realname.toLowerCase(Locale.ROOT);
+    RegisteredPlayer registeredPlayer = AuthSessionHandler.fetchInfo(playerDao, realname);
+    if (registeredPlayer == null) return;
+
+    try {
+      InetAddress inetAddress = InetAddress.getByName(ip);
+      CachedSessionUser sessionUser = new CachedSessionUser(System.currentTimeMillis(), inetAddress, realname);
+      if (!cachedAuthChecks.containsKey(lowercaseUsername)) {
+        cachedAuthChecks.put(lowercaseUsername, sessionUser);
+      } else {
+        cachedAuthChecks.replace(lowercaseUsername, sessionUser);
+      }
+    } catch (Exception ex) {
+      ex.printStackTrace();
+    }
+  }
 
   @Inject
   public LimboAuth(Logger logger, ProxyServer server, Metrics.Factory metricsFactory, @DataDirectory Path dataDirectory) {
@@ -391,7 +446,7 @@ public class LimboAuth {
     manager.register("forcelogin", new ForceLoginCommand(this));
     manager.register("premium", new PremiumCommand(this, this.playerDao), "license");
     manager.register("forceunregister", new ForceUnregisterCommand(this, this.server, this.playerDao), "forceunreg");
-    manager.register("changepassword", new ChangePasswordCommand(this, this.playerDao), "changepass", "cp");
+    manager.register("changepassword", new ChangePasswordCommand(this, this.playerDao), "changepass", "cp", "şifredeğiştir");
     manager.register("forcechangepassword", new ForceChangePasswordCommand(this, this.server, this.playerDao), "forcechangepass", "fcp");
     manager.register("destroysession", new DestroySessionCommand(this), "logout");
     if (Settings.IMP.MAIN.ENABLE_TOTP) {
@@ -1096,7 +1151,7 @@ public class LimboAuth {
     }
 
     public int getAttempts() {
-      return  this.attempts;
+      return this.attempts;
     }
   }
 
