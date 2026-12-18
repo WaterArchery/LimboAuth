@@ -66,6 +66,8 @@ public class Settings extends YamlConfig {
     @Comment("Maximum time for player to authenticate in milliseconds. If the player stays on the auth limbo for longer than this time, then the player will be kicked.")
     public int AUTH_TIME = 60000;
     public boolean ENABLE_BOSSBAR = true;
+    @Comment("Shows login and register dialogs to 1.21.6+ clients.")
+    public boolean ENABLE_DIALOG = true;
     @Comment("Available colors: PINK, BLUE, RED, GREEN, YELLOW, PURPLE, WHITE")
     public BossBar.Color BOSSBAR_COLOR = BossBar.Color.RED;
     @Comment("Available overlays: PROGRESS, NOTCHED_6, NOTCHED_10, NOTCHED_12, NOTCHED_20")
@@ -142,6 +144,9 @@ public class Settings extends YamlConfig {
     public MigrationHash MIGRATION_HASH = MigrationHash.AUTHME;
     @Comment("Available dimensions: OVERWORLD, NETHER, THE_END")
     public Dimension DIMENSION = Dimension.THE_END;
+    @Comment("Passwordless login (session) duration, sessions are stored in the database. Default: 1 week")
+    public long SESSION_DURATION_MILLIS = 604800000;
+    @Comment("How often expired sessions are deleted from the database")
     public long PURGE_CACHE_MILLIS = 3600000;
     public long PURGE_PREMIUM_CACHE_MILLIS = 28800000;
     public long PURGE_BRUTEFORCE_CACHE_MILLIS = 28800000;
@@ -501,6 +506,15 @@ public class Settings extends YamlConfig {
       public String TOTP_QR = "{PRFX} Click here to open 2FA QR code in browser.";
       public String TOTP_TOKEN = "{PRFX} &aYour 2FA token &7(Click to copy)&a: &6{0}";
       public String TOTP_RECOVERY = "{PRFX} &aYour recovery codes &7(Click to copy)&a: &6{0}";
+
+      public String DIALOG_LOGIN = "&c&lLogin";
+      public String DIALOG_REGISTER = "&c&lRegister";
+      public String DIALOG_TOTP = "&c&l2FA";
+      public String DIALOG_PASSWORD = "&6Password";
+      public String DIALOG_EMAIL = "&6E-mail";
+      public String DIALOG_TOTP_KEY = "&62FA key";
+      @Comment("Shown between the title and the password field of login and register dialogs. Leave empty to disable.")
+      public String DIALOG_INFO = "&7You will always use this password, it is the same on the website.";
 
       public String DESTROY_SESSION_SUCCESSFUL = "{PRFX} &eYour session is now destroyed, you'll need to log in again after reconnecting.";
 

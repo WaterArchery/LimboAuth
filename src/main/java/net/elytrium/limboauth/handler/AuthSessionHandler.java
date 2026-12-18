@@ -23,6 +23,7 @@ import com.j256.ormlite.dao.Dao;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.scheduler.Scheduler;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
+import com.velocitypowered.proxy.protocol.packet.ServerboundCustomClickActionPacket;
 import dev.samstevens.totp.code.CodeVerifier;
 import dev.samstevens.totp.code.DefaultCodeGenerator;
 import dev.samstevens.totp.code.DefaultCodeVerifier;
@@ -35,6 +36,7 @@ import java.sql.SQLException;
 import java.text.MessageFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
@@ -55,6 +57,7 @@ import net.elytrium.limboauth.model.RegisteredPlayer;
 import net.elytrium.limboauth.model.SQLRuntimeException;
 import net.elytrium.limboauth.model.UnsafePlayer;
 import net.kyori.adventure.bossbar.BossBar;
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.title.Title;
@@ -99,6 +102,15 @@ public class AuthSessionHandler implements LimboSessionHandler {
     private static Title loginSuccessfulTitle;
     @Nullable
     private static MigrationHash migrationHash;
+    private static Component dialogLogin;
+    private static Component dialogRegister;
+    private static Component dialogTotp;
+    @Nullable
+    private static Component dialogInfo;
+    private static List<Map.Entry<String, Component>> loginInputs;
+    private static List<Map.Entry<String, Component>> registerInputs;
+    private static List<Map.Entry<String, Component>> emailInputs;
+    private static List<Map.Entry<String, Component>> totpInputs;
 
     private final Dao<RegisteredPlayer, String> playerDao;
     private final Player proxyPlayer;
@@ -123,6 +135,8 @@ public class AuthSessionHandler implements LimboSessionHandler {
     private boolean totpState;
     private String tempPassword;
     private boolean tokenReceived;
+    @Nullable
+    private String dialogPassword;
 
     public AuthSessionHandler(Dao<RegisteredPlayer, String> playerDao, Player proxyPlayer, LimboAuth plugin, @Nullable RegisteredPlayer playerInfo) {
         this.playerDao = playerDao;
@@ -207,18 +221,16 @@ public class AuthSessionHandler implements LimboSessionHandler {
 
     @Override
     public void onChat(String message) {
+        if (this.loginOnlyByMod) return;
+
+        if (!LimboAuth.RATELIMITER.attempt(this.proxyPlayer.getRemoteAddress().getAddress())) {
+            this.proxyPlayer.sendMessage(AuthSessionHandler.ratelimited);
+            return;
+        }
+
         Scheduler scheduler = plugin.getServer().getScheduler();
 
         scheduler.buildTask(plugin, () -> {
-            if (this.loginOnlyByMod) {
-                return;
-            }
-
-            if (!LimboAuth.RATELIMITER.attempt(this.proxyPlayer.getRemoteAddress().getAddress())) {
-                this.proxyPlayer.sendMessage(AuthSessionHandler.ratelimited);
-                return;
-            }
-
             String[] args = message.split(" ");
             if (args.length != 0 && this.checkArgsLength(args.length)) {
                 Command command = Command.parse(args[0]);
@@ -228,7 +240,7 @@ public class AuthSessionHandler implements LimboSessionHandler {
 
                     boolean valid = EmailValidator.getInstance().isValid(email);
                     if (!valid || !email.contains(".") || !email.contains("@")) {
-                        player.getProxyPlayer().sendMessage(Component.text("ɢᴇᴄᴇʀʟɪ ʙɪʀ ᴍᴀɪʟ ᴀᴅʀᴇsɪ ɢɪʀɪɴ!")
+                        this.sendError(Component.text("ɢᴇᴄᴇʀʟɪ ʙɪʀ ᴍᴀɪʟ ᴀᴅʀᴇsɪ ɢɪʀɪɴ!")
                                 .color(TextColor.fromHexString("#ff1925")));
                         return;
                     }
@@ -242,7 +254,7 @@ public class AuthSessionHandler implements LimboSessionHandler {
                                 if (registeredPlayer.getEmail() == null) continue;
 
                                 if (registeredPlayer.getEmail().equalsIgnoreCase(email)) {
-                                    player.getProxyPlayer().sendMessage(Component.text("ʙᴜ ᴍᴀɪʟ ʙᴀsᴋᴀ ʙɪʀ ᴏʏᴜɴᴄᴜ ᴛᴀʀᴀғɪɴᴅᴀɴ ᴋᴜʟʟᴀɴɪʟɪʏᴏʀ!")
+                                    this.sendError(Component.text("ʙᴜ ᴍᴀɪʟ ʙᴀsᴋᴀ ʙɪʀ ᴏʏᴜɴᴄᴜ ᴛᴀʀᴀғɪɴᴅᴀɴ ᴋᴜʟʟᴀɴɪʟɪʏᴏʀ!")
                                             .color(TextColor.fromHexString("#ff1925")));
                                     return;
                                 }
@@ -295,7 +307,7 @@ public class AuthSessionHandler implements LimboSessionHandler {
                             this.sendMessage(true);
                         }
                     } else if (--this.attempts != 0) {
-                        this.proxyPlayer.sendMessage(loginWrongPassword[this.attempts - 1]);
+                        this.sendError(loginWrongPassword[this.attempts - 1]);
                         this.checkBruteforceAttempts();
                     } else {
                         this.proxyPlayer.disconnect(loginWrongPasswordKick);
@@ -318,6 +330,25 @@ public class AuthSessionHandler implements LimboSessionHandler {
 
     @Override
     public void onGeneric(Object packet) {
+        if (packet instanceof ServerboundCustomClickActionPacket) {
+            Map.Entry<String, CompoundBinaryTag> click = AuthDialog.read((ServerboundCustomClickActionPacket) packet, this.proxyPlayer.getProtocolVersion());
+            if (click == null) return;
+
+            if (click.getKey().equals(AuthDialog.REGISTER_PASSWORD)) {
+                String password = click.getValue().getString(AuthDialog.PASSWORD);
+                if (this.checkPasswordLength(password) && this.checkPasswordStrength(password)
+                        && this.checkUnsafePassSet(this.proxyPlayer.getUsername(), password)) {
+                    this.dialogPassword = password;
+                    this.showDialog(null);
+                }
+                return;
+            }
+
+            String command = AuthDialog.toCommand(click.getKey(), click.getValue(), this.dialogPassword);
+            if (command != null) this.onChat(command);
+            return;
+        }
+
         if (Settings.IMP.MAIN.MOD.ENABLED && packet instanceof PluginMessagePacket) {
             PluginMessagePacket pluginMessage = (PluginMessagePacket) packet;
             String channel = pluginMessage.getChannel();
@@ -412,6 +443,30 @@ public class AuthSessionHandler implements LimboSessionHandler {
                 this.proxyPlayer.showTitle(loginTitle);
             }
         }
+
+        this.showDialog(null);
+    }
+
+    private void sendError(Component message) {
+        this.proxyPlayer.sendMessage(message);
+        this.showDialog(message);
+    }
+
+    private void showDialog(@Nullable Component notice) {
+        if (!AuthDialog.isSupported(this.proxyPlayer)) return;
+
+        boolean bedrock = this.plugin.isFloodgatePlayer(this.proxyPlayer);
+        if (this.totpState) {
+            AuthDialog.show(this.player, bedrock, AuthDialog.TOTP, dialogTotp, null, notice, totpInputs);
+        } else if (this.playerInfo == null && !bedrock) {
+            AuthDialog.show(this.player, false, AuthDialog.REGISTER, dialogRegister, dialogInfo, notice, registerInputs);
+        } else if (this.playerInfo == null && this.dialogPassword == null) {
+            AuthDialog.show(this.player, true, AuthDialog.REGISTER_PASSWORD, dialogRegister, null, notice, loginInputs);
+        } else if (this.playerInfo == null) {
+            AuthDialog.show(this.player, true, AuthDialog.REGISTER_EMAIL, dialogRegister, null, notice, emailInputs);
+        } else {
+            AuthDialog.show(this.player, bedrock, AuthDialog.LOGIN, dialogLogin, dialogInfo, notice, loginInputs);
+        }
     }
 
     private boolean checkArgsLength(int argsLength) {
@@ -434,10 +489,10 @@ public class AuthSessionHandler implements LimboSessionHandler {
     private boolean checkPasswordLength(String password) {
         int length = password.length();
         if (length > Settings.IMP.MAIN.MAX_PASSWORD_LENGTH) {
-            this.proxyPlayer.sendMessage(registerPasswordTooLong);
+            this.sendError(registerPasswordTooLong);
             return false;
         } else if (length < Settings.IMP.MAIN.MIN_PASSWORD_LENGTH) {
-            this.proxyPlayer.sendMessage(registerPasswordTooShort);
+            this.sendError(registerPasswordTooShort);
             return false;
         } else {
             return true;
@@ -446,7 +501,7 @@ public class AuthSessionHandler implements LimboSessionHandler {
 
     private boolean checkPasswordStrength(String password) {
         if (Settings.IMP.MAIN.CHECK_PASSWORD_STRENGTH && this.plugin.getUnsafePasswords().contains(password)) {
-            this.proxyPlayer.sendMessage(registerPasswordUnsafe);
+            this.sendError(registerPasswordUnsafe);
             return false;
         } else {
             return true;
@@ -458,7 +513,7 @@ public class AuthSessionHandler implements LimboSessionHandler {
 
         for (UnsafePlayer unsafePlayer : unsafePlayers) {
             if (username.equalsIgnoreCase(unsafePlayer.getUsername()) && unsafePlayer.getPassword().equalsIgnoreCase(password)) {
-                this.proxyPlayer.sendMessage(registerPasswordUnsafeUserPassSet);
+                this.sendError(registerPasswordUnsafeUserPassSet);
                 return false;
             }
         }
@@ -583,6 +638,17 @@ public class AuthSessionHandler implements LimboSessionHandler {
         }
 
         migrationHash = Settings.IMP.MAIN.MIGRATION_HASH;
+
+        dialogLogin = serializer.deserialize(Settings.IMP.MAIN.STRINGS.DIALOG_LOGIN);
+        dialogRegister = serializer.deserialize(Settings.IMP.MAIN.STRINGS.DIALOG_REGISTER);
+        dialogTotp = serializer.deserialize(Settings.IMP.MAIN.STRINGS.DIALOG_TOTP);
+        dialogInfo = Settings.IMP.MAIN.STRINGS.DIALOG_INFO.isEmpty() ? null : serializer.deserialize(Settings.IMP.MAIN.STRINGS.DIALOG_INFO);
+        Map.Entry<String, Component> passwordInput = Map.entry(AuthDialog.PASSWORD, serializer.deserialize(Settings.IMP.MAIN.STRINGS.DIALOG_PASSWORD));
+        loginInputs = List.of(passwordInput);
+        Map.Entry<String, Component> emailInput = Map.entry(AuthDialog.EMAIL, serializer.deserialize(Settings.IMP.MAIN.STRINGS.DIALOG_EMAIL));
+        registerInputs = List.of(passwordInput, emailInput);
+        emailInputs = List.of(emailInput);
+        totpInputs = List.of(Map.entry(AuthDialog.CODE, serializer.deserialize(Settings.IMP.MAIN.STRINGS.DIALOG_TOTP_KEY)));
     }
 
     public static boolean checkPassword(String password, RegisteredPlayer player, Dao<RegisteredPlayer, String> playerDao) {

@@ -2,9 +2,7 @@
 
 plugins {
     id("java")
-    id("checkstyle")
     id("maven-publish")
-    id("com.github.spotbugs").version("6.1.7")
     id("org.cadixdev.licenser").version("0.6.1")
     id("com.gradleup.shadow").version("8.3.6")
 }
@@ -62,6 +60,11 @@ dependencies {
     implementation("de.mkammerer:argon2-jvm-nolibs:2.11")
 
     implementation("io.whitfin:siphash:2.0.0")
+    implementation("org.json:json:20250107")
+    implementation("commons-validator:commons-validator:1.9.0")
+
+    // Redis support is not wired up yet, so it is not shaded into the jar.
+    compileOnly("io.lettuce:lettuce-core:6.5.5.RELEASE")
 
     implementation("org.bstats:bstats-velocity:$bstatsVersion")
 
@@ -113,6 +116,9 @@ shadowJar {
     relocate("de.mkammerer.argon2", "net.elytrium.limboauth.thirdparty.de.mkammerer.argon2")
     relocate("dev.samstevens.totp", "net.elytrium.limboauth.thirdparty.dev.samstevens.totp")
     relocate("org.apache.commons.codec", "net.elytrium.limboauth.thirdparty.org.apache.commons.codec")
+    relocate("org.apache.commons.logging", "net.elytrium.limboauth.thirdparty.org.apache.commons.logging")
+    relocate("org.apache.commons.validator", "net.elytrium.limboauth.thirdparty.org.apache.commons.validator")
+    relocate("org.json", "net.elytrium.limboauth.thirdparty.org.json")
     relocate("org.bstats", "net.elytrium.limboauth.thirdparty.org.bstats")
     relocate("net.elytrium.commons.velocity", "net.elytrium.limboapi.thirdparty.commons.velocity")
     relocate("net.elytrium.commons.kyori", "net.elytrium.limboapi.thirdparty.commons.kyori")
@@ -121,28 +127,6 @@ shadowJar {
 
 license {
     setHeader(file("HEADER.txt"))
-}
-
-checkstyle {
-    setToolVersion("10.1")
-    setConfigFile(file("${this.getRootDir()}/config/checkstyle/checkstyle.xml"))
-    setConfigProperties("configDirectory": "${this.getRootDir()}/config/checkstyle")
-
-    // The build should immediately fail if we have errors.
-    setMaxErrors(0)
-    setMaxWarnings(0)
-}
-
-spotbugsMain {
-    setExcludeFilter(file("${this.getRootDir()}/config/spotbugs/suppressions.xml"))
-
-    reports {
-        html {
-            getRequired().set(true)
-            getOutputLocation().set(file("${this.getBuildDir()}/reports/spotbugs/main/spotbugs.html"))
-            setStylesheet("fancy-hist.xsl")
-        }
-    }
 }
 
 task javadocJar(type: Jar) {

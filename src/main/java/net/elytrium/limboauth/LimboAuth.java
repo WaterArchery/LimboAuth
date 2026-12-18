@@ -29,6 +29,7 @@ import com.j256.ormlite.dao.DaoManager;
 import com.j256.ormlite.dao.GenericRawResults;
 import com.j256.ormlite.db.DatabaseType;
 import com.j256.ormlite.field.FieldType;
+import com.j256.ormlite.stmt.DeleteBuilder;
 import com.j256.ormlite.stmt.QueryBuilder;
 import com.j256.ormlite.stmt.UpdateBuilder;
 import com.j256.ormlite.support.ConnectionSource;
@@ -36,7 +37,9 @@ import com.j256.ormlite.table.TableInfo;
 import com.j256.ormlite.table.TableUtils;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.event.EventManager;
+import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.connection.PreLoginEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.plugin.Dependency;
@@ -51,9 +54,7 @@ import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import com.velocitypowered.proxy.util.ratelimit.Ratelimiter;
 import com.velocitypowered.proxy.util.ratelimit.Ratelimiters;
-import io.lettuce.core.RedisClient;
-import io.lettuce.core.pubsub.RedisPubSubAdapter;
-import io.lettuce.core.pubsub.api.async.RedisPubSubAsyncCommands;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.whitfin.siphash.SipHasher;
 import net.elytrium.commons.kyori.serialization.Serializer;
 import net.elytrium.commons.kyori.serialization.Serializers;
@@ -68,13 +69,16 @@ import net.elytrium.limboauth.command.*;
 import net.elytrium.limboauth.dependencies.DatabaseLibrary;
 import net.elytrium.limboauth.event.*;
 import net.elytrium.limboauth.floodgate.FloodgateApiHolder;
+import net.elytrium.limboauth.handler.AuthDialog;
 import net.elytrium.limboauth.handler.AuthSessionHandler;
 import net.elytrium.limboauth.listener.AuthListener;
 import net.elytrium.limboauth.listener.BackendEndpointsListener;
+import net.elytrium.limboauth.model.AuthSession;
 import net.elytrium.limboauth.model.RegisteredPlayer;
 import net.elytrium.limboauth.model.SQLRuntimeException;
 import net.elytrium.limboauth.model.UnsafePlayer;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.ComponentSerializer;
 import net.kyori.adventure.title.Title;
 import org.bstats.charts.SimplePie;
@@ -128,13 +132,13 @@ public class LimboAuth {
   // Architectury API appends /541f59e4256a337ea252bc482a009d46 to the channel name, that is a UUID.nameUUIDFromBytes from the TokenMessage class name
   private static final ChannelIdentifier MOD_CHANNEL = MinecraftChannelIdentifier.create("limboauth", "mod/541f59e4256a337ea252bc482a009d46");
   private static final ChannelIdentifier LEGACY_MOD_CHANNEL = new LegacyChannelIdentifier("LIMBOAUTH|MOD");
+  private static final Component STARTUP_FAILED_KICK = Component.text("Giriş sistemi başlatılamadı, lütfen daha sonra tekrar deneyin.", NamedTextColor.RED);
 
   @MonotonicNonNull
   private static Logger LOGGER;
   @MonotonicNonNull
   private static Serializer SERIALIZER;
 
-  private final Map<String, CachedSessionUser> cachedAuthChecks = new ConcurrentHashMap<>();
   private final Map<String, CachedPremiumUser> premiumCache = new ConcurrentHashMap<>();
   private final Map<InetAddress, CachedBruteforceUser> bruteforceCache = new ConcurrentHashMap<>();
   private final Map<UUID, Runnable> postLoginTasks = new ConcurrentHashMap<>();
@@ -172,36 +176,12 @@ public class LimboAuth {
 
   private ConnectionSource connectionSource;
   private Dao<RegisteredPlayer, String> playerDao;
+  private Dao<AuthSession, String> sessionDao;
   private Pattern nicknameValidationPattern;
   private Limbo authServer;
 
-  private static RedisPubSubAsyncCommands<String, String> asyncRedisConnection;
-  private static RedisClient redisClient;
-
   private static final BCrypt.Verifyer HASH_VERIFIER = BCrypt.verifyer();
   private static final BCrypt.Hasher HASHER = BCrypt.withDefaults();
-
-  public void subscribe() {
-    asyncRedisConnection.getStatefulConnection().addListener(new RedisPubSubAdapter<>() {
-      @Override
-      public void message(String channelName, String message) {
-        if (!channelName.equals("chickenbackend")) return;
-
-        JSONObject jsonObject = new JSONObject(message);
-        String method = jsonObject.getString("method");
-        if (method == null) return;
-
-        if (method.equalsIgnoreCase("auth")) handleAuth(jsonObject);
-        if (method.equalsIgnoreCase("disconnect")) disconnect(jsonObject);
-      }
-    });
-
-    asyncRedisConnection.subscribe("chickenbackend");
-  }
-
-  public static void publish(String message, String channel) {
-    asyncRedisConnection.publish(channel, message);
-  }
 
   public void disconnect(JSONObject jsonObject) {
     String name = jsonObject.getString("name");
@@ -228,18 +208,11 @@ public class LimboAuth {
     String ip = jsonObject.getString("ip");
     String realname = jsonObject.getString("realname");
 
-    String lowercaseUsername = realname.toLowerCase(Locale.ROOT);
     RegisteredPlayer registeredPlayer = AuthSessionHandler.fetchInfo(playerDao, realname);
     if (registeredPlayer == null) return;
 
     try {
-      InetAddress inetAddress = InetAddress.getByName(ip);
-      CachedSessionUser sessionUser = new CachedSessionUser(System.currentTimeMillis(), inetAddress, realname);
-      if (!cachedAuthChecks.containsKey(lowercaseUsername)) {
-        cachedAuthChecks.put(lowercaseUsername, sessionUser);
-      } else {
-        cachedAuthChecks.replace(lowercaseUsername, sessionUser);
-      }
+      this.cacheAuthUser(realname, InetAddress.getByName(ip).getHostAddress());
     } catch (Exception ex) {
       ex.printStackTrace();
     }
@@ -272,9 +245,11 @@ public class LimboAuth {
 
     try {
       this.reload();
-    } catch (SQLRuntimeException exception) {
-      LOGGER.error("SQL EXCEPTION CAUGHT.", exception);
-      this.server.shutdown();
+    } catch (Throwable throwable) {
+      LOGGER.error("LimboAuth failed to start, all logins are denied until it starts successfully.", throwable);
+      this.server.getEventManager().register(this, PreLoginEvent.class, PostOrder.LAST,
+          preLoginEvent -> preLoginEvent.setResult(PreLoginEvent.PreLoginComponentResult.denied(STARTUP_FAILED_KICK)));
+      return;
     }
 
     Metrics metrics = this.metricsFactory.make(this, 13700);
@@ -390,7 +365,6 @@ public class LimboAuth {
       throw new IllegalArgumentException(e);
     }
 
-    this.cachedAuthChecks.clear();
     this.premiumCache.clear();
     this.bruteforceCache.clear();
 
@@ -417,6 +391,7 @@ public class LimboAuth {
     try {
       try {
         TableUtils.createTableIfNotExists(this.connectionSource, RegisteredPlayer.class);
+        TableUtils.createTableIfNotExists(this.connectionSource, AuthSession.class);
       } catch (SQLException e) {
         if (!e.getMessage().contains("CREATE INDEX")) {
           throw e;
@@ -424,6 +399,7 @@ public class LimboAuth {
       }
 
       this.playerDao = DaoManager.createDao(this.connectionSource, RegisteredPlayer.class);
+      this.sessionDao = DaoManager.createDao(this.connectionSource, AuthSession.class);
       this.migrateDb(this.playerDao);
     } catch (SQLException e) {
       throw new SQLRuntimeException(e);
@@ -489,6 +465,12 @@ public class LimboAuth {
       this.authServer.registerCommand(new LimboCommandMeta(this.filterCommands(Settings.IMP.MAIN.TOTP_COMMAND)));
     }
 
+    try {
+      AuthDialog.register(this.authServer);
+    } catch (Throwable throwable) {
+      LOGGER.error("Unable to register dialog packets, dialogs are disabled.", throwable);
+    }
+
     EventManager eventManager = this.server.getEventManager();
     eventManager.unregisterListeners(this);
     eventManager.register(this, new AuthListener(this, this.playerDao, this.floodgateApi));
@@ -503,7 +485,7 @@ public class LimboAuth {
     }
 
     this.purgeCacheTask = this.server.getScheduler()
-        .buildTask(this, () -> this.checkCache(this.cachedAuthChecks, Settings.IMP.MAIN.PURGE_CACHE_MILLIS))
+        .buildTask(this, this::purgeExpiredSessions)
         .delay(Settings.IMP.MAIN.PURGE_CACHE_MILLIS, TimeUnit.MILLISECONDS)
         .repeat(Settings.IMP.MAIN.PURGE_CACHE_MILLIS, TimeUnit.MILLISECONDS)
         .schedule();
@@ -540,6 +522,16 @@ public class LimboAuth {
         .filter(userEntry -> userEntry.getValue().getCheckTime() + time <= System.currentTimeMillis())
         .map(Map.Entry::getKey)
         .forEach(userMap::remove);
+  }
+
+  private void purgeExpiredSessions() {
+    try {
+      DeleteBuilder<AuthSession, String> deleteBuilder = this.sessionDao.deleteBuilder();
+      deleteBuilder.where().le(AuthSession.CREATED_AT_FIELD, System.currentTimeMillis() - Settings.IMP.MAIN.SESSION_DURATION_MILLIS);
+      deleteBuilder.delete();
+    } catch (SQLException e) {
+      LOGGER.error("Unable to purge expired auth sessions.", e);
+    }
   }
 
   public void migrateDb(Dao<?, ?> dao) {
@@ -612,9 +604,15 @@ public class LimboAuth {
   }
 
   public void cacheAuthUser(Player player) {
-    String username = player.getUsername();
-    String lowercaseUsername = username.toLowerCase(Locale.ROOT);
-    this.cachedAuthChecks.put(lowercaseUsername, new CachedSessionUser(System.currentTimeMillis(), player.getRemoteAddress().getAddress(), username));
+    this.cacheAuthUser(player.getUsername(), player.getRemoteAddress().getAddress().getHostAddress());
+  }
+
+  public void cacheAuthUser(String username, String ip) {
+    try {
+      this.sessionDao.createOrUpdate(new AuthSession(username, ip, System.currentTimeMillis()));
+    } catch (SQLException e) {
+      throw new SQLRuntimeException(e);
+    }
   }
 
   public void removePlayerFromCache(String username) {
@@ -622,19 +620,40 @@ public class LimboAuth {
   }
 
   public void removePlayerFromCacheLowercased(String username) {
-    this.cachedAuthChecks.remove(username);
+    this.removeSession(username);
     this.premiumCache.remove(username);
+  }
+
+  private void removeSession(String lowercaseUsername) {
+    try {
+      this.sessionDao.deleteById(lowercaseUsername);
+    } catch (SQLException e) {
+      throw new SQLRuntimeException(e);
+    }
   }
 
   public boolean needAuth(Player player) {
     String username = player.getUsername();
     String lowercaseUsername = username.toLowerCase(Locale.ROOT);
-    if (!this.cachedAuthChecks.containsKey(lowercaseUsername)) {
+
+    AuthSession session;
+    try {
+      session = this.sessionDao.queryForId(lowercaseUsername);
+    } catch (SQLException e) {
+      LOGGER.error("Unable to fetch the auth session of {}.", username, e);
       return true;
-    } else {
-      CachedSessionUser sessionUser = this.cachedAuthChecks.get(lowercaseUsername);
-      return !sessionUser.getInetAddress().equals(player.getRemoteAddress().getAddress()) || !sessionUser.getUsername().equals(username);
     }
+
+    if (session == null) {
+      return true;
+    }
+
+    if (session.isExpired(Settings.IMP.MAIN.SESSION_DURATION_MILLIS)) {
+      this.removeSession(lowercaseUsername);
+      return true;
+    }
+
+    return !session.getIP().equals(player.getRemoteAddress().getAddress().getHostAddress()) || !session.getNickname().equals(username);
   }
 
   public void authPlayer(Player player) {
@@ -1020,6 +1039,10 @@ public class LimboAuth {
     return this.pendingLogins;
   }
 
+  public boolean isFloodgatePlayer(Player player) {
+    return this.floodgateApi != null && this.floodgateApi.isFloodgatePlayer(player.getUniqueId());
+  }
+
   public Map<UUID, Runnable> getPostLoginTasks() {
     return this.postLoginTasks;
   }
@@ -1090,27 +1113,6 @@ public class LimboAuth {
 
     public long getCheckTime() {
       return this.checkTime;
-    }
-  }
-
-  private static class CachedSessionUser extends CachedUser {
-
-    private final InetAddress inetAddress;
-    private final String username;
-
-    public CachedSessionUser(long checkTime, InetAddress inetAddress, String username) {
-      super(checkTime);
-
-      this.inetAddress = inetAddress;
-      this.username = username;
-    }
-
-    public InetAddress getInetAddress() {
-      return this.inetAddress;
-    }
-
-    public String getUsername() {
-      return this.username;
     }
   }
 
