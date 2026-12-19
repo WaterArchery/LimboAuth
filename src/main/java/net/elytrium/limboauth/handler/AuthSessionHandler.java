@@ -22,6 +22,7 @@ import com.google.common.primitives.Longs;
 import com.j256.ormlite.dao.Dao;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.scheduler.Scheduler;
+import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.ServerboundCustomClickActionPacket;
 import dev.samstevens.totp.code.CodeVerifier;
@@ -221,10 +222,17 @@ public class AuthSessionHandler implements LimboSessionHandler {
 
     @Override
     public void onChat(String message) {
+        this.handleCommand(message, false);
+    }
+
+    private void handleCommand(String message, boolean fromDialog) {
         if (this.loginOnlyByMod) return;
 
         if (!LimboAuth.RATELIMITER.attempt(this.proxyPlayer.getRemoteAddress().getAddress())) {
-            this.proxyPlayer.sendMessage(AuthSessionHandler.ratelimited);
+            if (fromDialog && ((ConnectedPlayer) this.proxyPlayer).getConnection().getChannel().isWritable())
+                this.sendError(AuthSessionHandler.ratelimited);
+            else
+                this.proxyPlayer.sendMessage(AuthSessionHandler.ratelimited);
             return;
         }
 
@@ -261,7 +269,8 @@ public class AuthSessionHandler implements LimboSessionHandler {
                             }
                         }
                     } catch (SQLException e) {
-                        throw new RuntimeException(e);
+                        this.proxyPlayer.disconnect(databaseErrorKick);
+                        throw new SQLRuntimeException(e);
                     }
 
                     if (this.checkPasswordLength(password) && this.checkPasswordStrength(password)
@@ -345,7 +354,8 @@ public class AuthSessionHandler implements LimboSessionHandler {
             }
 
             String command = AuthDialog.toCommand(click.getKey(), click.getValue(), this.dialogPassword);
-            if (command != null) this.onChat(command);
+            if (command == null) this.showDialog(null);
+            else this.handleCommand(command, true);
             return;
         }
 
