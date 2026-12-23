@@ -79,6 +79,10 @@ public final class AuthDialog {
             .match("\\p{L}+")
             .replacement((match, builder) -> builder.content(toSmallCaps(match.group())))
             .build();
+    private static final TextReplacementConfig PLAIN_REPLACEMENT = TextReplacementConfig.builder()
+            .match("\\p{L}*[ᴀ-ᴢʙғɢʜɪʟɴǫʀʏ]\\p{L}*")
+            .replacement((match, builder) -> builder.content(toPlain(match.group())))
+            .build();
 
     @Nullable
     private static volatile MethodHandle nbtSetter;
@@ -126,20 +130,20 @@ public final class AuthDialog {
         ListBinaryTag.Builder<CompoundBinaryTag> bodyTags = ListBinaryTag.builder(BinaryTagTypes.COMPOUND);
         Stream.of(bedrock ? null : info, notice).filter(Objects::nonNull).forEach(message -> bodyTags.add(CompoundBinaryTag.builder()
                 .putString("type", "minecraft:plain_message")
-                .put("contents", toTag(version, message))
+                .put("contents", toTag(version, bedrock, message))
                 .build()));
 
         ListBinaryTag.Builder<CompoundBinaryTag> inputTags = ListBinaryTag.builder(BinaryTagTypes.COMPOUND);
         inputs.forEach(input -> inputTags.add(CompoundBinaryTag.builder()
                 .putString("type", "minecraft:text")
                 .putString("key", input.getKey())
-                .put("label", toTag(version, input.getValue()))
+                .put("label", toTag(version, bedrock, input.getValue()))
                 .putInt("width", WIDTH)
                 .putInt("max_length", INPUT_MAX_LENGTH)
                 .build()));
 
         CompoundBinaryTag button = CompoundBinaryTag.builder()
-                .put("label", toTag(version, title))
+                .put("label", toTag(version, bedrock, title))
                 .putInt("width", WIDTH)
                 .put("action", CompoundBinaryTag.builder()
                         .putString("type", "minecraft:dynamic/custom")
@@ -148,7 +152,7 @@ public final class AuthDialog {
                 .build();
 
         CompoundBinaryTag.Builder dialog = CompoundBinaryTag.builder()
-                .put("title", toTag(version, title))
+                .put("title", toTag(version, bedrock, title))
                 .put("body", bodyTags.build())
                 .put("inputs", inputTags.build());
 
@@ -182,15 +186,23 @@ public final class AuthDialog {
         };
     }
 
-    private static BinaryTag toTag(ProtocolVersion version, Component component) {
-        return new ComponentHolder(version, component.replaceText(SMALL_CAPS_REPLACEMENT)).getBinaryTag();
+    private static BinaryTag toTag(ProtocolVersion version, boolean bedrock, Component component) {
+        return new ComponentHolder(version, component.replaceText(bedrock ? PLAIN_REPLACEMENT : SMALL_CAPS_REPLACEMENT)).getBinaryTag();
     }
 
     private static String toSmallCaps(String text) {
+        return mapLetters(text.toLowerCase(TURKISH), LETTERS, SMALL_CAPS);
+    }
+
+    private static String toPlain(String text) {
+        return mapLetters(text, SMALL_CAPS, LETTERS).toUpperCase(TURKISH);
+    }
+
+    private static String mapLetters(String text, String from, String to) {
         StringBuilder result = new StringBuilder(text.length());
-        for (char character : text.toLowerCase(TURKISH).toCharArray()) {
-            int index = LETTERS.indexOf(character);
-            result.append(index == -1 ? character : SMALL_CAPS.charAt(index));
+        for (char character : text.toCharArray()) {
+            int index = from.indexOf(character);
+            result.append(index == -1 ? character : to.charAt(index));
         }
 
         return result.toString();
